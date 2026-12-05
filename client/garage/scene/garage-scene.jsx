@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useRef } from "react";
 import { Vector3 } from "three";
 import { useGarage } from "../context.jsx";
 import { GarageRoom, Turntable, WALL_Z } from "./garage-room.jsx";
-import { Vehicle } from "./vehicle.jsx";
+import { AccessoryGizmo, Vehicle } from "./vehicle.jsx";
 import { WallPosters } from "./wall-posters.jsx";
 
 const PRESETS = {
@@ -96,6 +96,7 @@ function SceneContents() {
           onMountCapabilities={setMountCapabilities}
         />
       </Turntable>
+      <AccessoryGizmo />
 
       <OrbitControls
         ref={controls}

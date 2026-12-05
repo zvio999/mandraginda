@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { GarageProvider } from "./context.jsx";
-import { CameraDock, Lightbox, PhotoPanel, TopBar, TuningPanel } from "./panels.jsx";
+import { CameraDock, GizmoBar, Lightbox, PhotoPanel, TopBar, TuningPanel } from "./panels.jsx";
 import GarageScene from "./scene/garage-scene.jsx";
 
 function GarageApp({ boot }) {
@@ -17,6 +17,7 @@ function GarageApp({ boot }) {
             <PhotoPanel />
             <TuningPanel />
           </div>
+          <GizmoBar />
           <div className="stage-dock">
             <CameraDock />
           </div>

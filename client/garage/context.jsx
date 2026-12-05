@@ -1,11 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { PART_CATEGORIES, defaultPlacement, readEquipped, slotId } from "./placements.js";
 
 const GarageContext = createContext(null);
 const ANGLES = ["front", "side", "rear", "detail"];
-const PART_CATEGORIES = [
-  "wheel", "bumper_front", "bumper_rear", "winch", "roof_rack", "lightbar_roof",
-  "headlights", "taillights", "doors", "hood", "snorkel", "spare_wheel",
-];
 
 function emptyEquippedParts() {
   const result = {};
@@ -50,13 +47,7 @@ function fileName(url) {
 
 function fromPayload(payload) {
   const car = payload.car || {};
-  const equipped = Object.assign({}, payload.equipped_parts || {});
-  if (!equipped.roof_rack && equipped.roof) equipped.roof_rack = equipped.roof;
-  if (!equipped.bumper_front && equipped.bumper) equipped.bumper_front = equipped.bumper;
-  const normalizedEquipped = emptyEquippedParts();
-  PART_CATEGORIES.forEach((category) => {
-    normalizedEquipped[category] = Number(equipped[category]) || null;
-  });
+  const normalizedEquipped = readEquipped(payload.equipped_parts);
   return {
     photos: (payload.photos || []).map((photo) => ({
       id: String(photo.id),
@@ -93,6 +84,11 @@ export function GarageProvider({ boot, children }) {
   const [parts, setParts] = useState([]);
   const [equippedParts, setEquippedParts] = useState(emptyEquippedParts);
   const [mountCapabilities, setMountCapabilities] = useState(null);
+  const [activePart, setActivePart] = useState(null);
+  const [gizmoMode, setGizmoMode] = useState("translate");
+  const [gizmoObject, setGizmoObject] = useState(null);
+  const gizmoLock = useRef(false);
+  const equipSeq = useRef(0);
   const [camera, setCamera] = useState(null);
   const [spin, setSpin] = useState(true);
   const [lightColor, setLightColor] = useState("#ec6c1b");
@@ -176,20 +172,72 @@ export function GarageProvider({ boot, children }) {
     }));
   }, [carId, run]);
 
-  const equipPart = useCallback((category, partId) => {
-    const previous = equippedParts;
-    const optimistic = Object.assign({}, previous, { [category]: partId || null });
-    setEquippedParts(optimistic);
-    setError("");
+  const saveEquip = useCallback((category, partId, placement) => {
     return send("/api/garage/equip", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ car_id: carId, category, part_id: partId || null }),
-    }).then(apply).catch((err) => {
-      setEquippedParts(previous);
-      setError(errorText(err));
+      body: JSON.stringify({
+        car_id: carId,
+        category: category,
+        part_id: partId || null,
+        placement: placement || null,
+      }),
     });
-  }, [carId, equippedParts, apply]);
+  }, [carId]);
+
+  const equipPart = useCallback((category, partId) => {
+    const previous = equippedParts;
+    const id = Number(partId) || null;
+    let slot = null;
+    if (category === "wheel") slot = id;
+    else if (id) {
+      const current = previous[category];
+      if (slotId(current) === id && current && current.position) slot = current;
+      else slot = defaultPlacement(category, parts.find((part) => Number(part.id) === id) || { id: id });
+    }
+    setEquippedParts(Object.assign({}, previous, { [category]: slot }));
+    if (category === "wheel" || !id) {
+      setActivePart((current) => (category === "wheel" || current === category ? null : current));
+    } else {
+      setActivePart(category);
+      setGizmoMode("translate");
+      setSpin(false);
+    }
+    setError("");
+    const seq = equipSeq.current + 1;
+    equipSeq.current = seq;
+    return saveEquip(category, id, category === "wheel" ? null : slot).then((payload) => {
+      if (equipSeq.current === seq) apply(payload);
+    }).catch((err) => {
+      if (equipSeq.current === seq) {
+        setEquippedParts(previous);
+        setError(errorText(err));
+      }
+    });
+  }, [equippedParts, parts, apply, saveEquip]);
+
+  const commitPlacement = useCallback((category, transform) => {
+    const previous = equippedParts;
+    const id = slotId(previous[category]);
+    if (!id || !transform) return Promise.resolve();
+    const slot = {
+      partId: id,
+      position: transform.position,
+      rotation: transform.rotation,
+      scale: transform.scale,
+    };
+    setEquippedParts(Object.assign({}, previous, { [category]: slot }));
+    const seq = equipSeq.current + 1;
+    equipSeq.current = seq;
+    return saveEquip(category, id, slot).then((payload) => {
+      if (equipSeq.current === seq) apply(payload);
+    }).catch((err) => {
+      if (equipSeq.current === seq) {
+        setEquippedParts(previous);
+        setError(errorText(err));
+      }
+    });
+  }, [equippedParts, apply, saveEquip]);
 
   const requestCamera = useCallback((preset) => {
     setCamera({ preset, nonce: Date.now() });
@@ -217,6 +265,13 @@ export function GarageProvider({ boot, children }) {
     parts,
     equippedParts,
     equipPart,
+    commitPlacement,
+    activePart,
+    gizmoMode,
+    setGizmoMode,
+    gizmoObject,
+    registerGizmo: setGizmoObject,
+    gizmoLock,
     mountCapabilities,
     setMountCapabilities,
     lightbox,
@@ -227,7 +282,7 @@ export function GarageProvider({ boot, children }) {
   }), [
     photos, addPhotos, removePhoto, toggleWall, cycleAngle, specs, setSpecs, status, modelUrl,
     camera, requestCamera, spin, lightColor, lightIntensity, parts, equippedParts, equipPart,
-    mountCapabilities, lightbox, boot.member, error,
+    commitPlacement, activePart, gizmoMode, gizmoObject, mountCapabilities, lightbox, boot.member, error,
   ]);
 
   return <GarageContext.Provider value={value}>{children}</GarageContext.Provider>;

@@ -1,5 +1,6 @@
 import { MeshReflectorMaterial } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
+import { useGarage } from "../context.jsx";
 import { useEffect, useMemo, useRef } from "react";
 import { CanvasTexture, Color, RepeatWrapping, SRGBColorSpace } from "three";
 
@@ -146,6 +147,7 @@ export function Turntable({ spin, scanning, children }) {
   const scan = useRef(null);
   const ticks = useMemo(() => Array.from({ length: 72 }, (_, i) => i), []);
   const { gl } = useThree();
+  const { gizmoLock } = useGarage();
   const drag = useRef({ active: false, lastX: 0, velocity: 0 });
 
   useEffect(() => {
@@ -153,7 +155,7 @@ export function Turntable({ spin, scanning, children }) {
     el.style.cursor = "grab";
     el.style.touchAction = "none";
     const onDown = (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || gizmoLock.current) return;
       drag.current.active = true;
       drag.current.lastX = event.clientX;
       drag.current.velocity = 0;
@@ -161,6 +163,13 @@ export function Turntable({ spin, scanning, children }) {
       el.style.cursor = "grabbing";
     };
     const onMove = (event) => {
+      if (gizmoLock.current) {
+        drag.current.active = false;
+        drag.current.velocity = 0;
+        if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+        el.style.cursor = "grab";
+        return;
+      }
       const state = drag.current;
       if (!state.active || !deck.current) return;
       const delta = (event.clientX - state.lastX) * 0.008;
@@ -183,11 +192,12 @@ export function Turntable({ spin, scanning, children }) {
       el.removeEventListener("pointerup", onUp);
       el.removeEventListener("pointercancel", onUp);
     };
-  }, [gl]);
+  }, [gl, gizmoLock]);
 
   useFrame((state, dt) => {
     const stateDrag = drag.current;
-    if (deck.current && !stateDrag.active) {
+    if (gizmoLock.current) stateDrag.active = false;
+    if (deck.current && !stateDrag.active && !gizmoLock.current) {
       if (Math.abs(stateDrag.velocity) > 0.0001) {
         deck.current.rotation.y += stateDrag.velocity;
         stateDrag.velocity *= Math.exp(-dt * 4);

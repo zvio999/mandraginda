@@ -1,7 +1,9 @@
-import { Html, RoundedBox, useGLTF } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
+import { Html, RoundedBox, TransformControls, useGLTF } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Box3, Matrix4, MathUtils, Quaternion, Vector3 } from "three";
+import { useGarage } from "../context.jsx";
+import { ACCESSORY_CATEGORIES, placementSignature, slotId } from "../placements.js";
 
 const BODY = "#46505b";
 const TRIM = "#0f1114";
@@ -58,51 +60,31 @@ export function Wheel({ position, mirrored, style }) {
   );
 }
 
-const MOUNT_CONFIG = {
-  wheel: [
-    { key: "FL", names: ["Mount_Wheel_FL", "Mount_FL"] },
-    { key: "FR", names: ["Mount_Wheel_FR", "Mount_FR"], flip: true },
-    { key: "RL", names: ["Mount_Wheel_RL", "Mount_RL"] },
-    { key: "RR", names: ["Mount_Wheel_RR", "Mount_RR"], flip: true },
-  ],
-  bumper_front: [{ key: "front", names: ["Mount_Bumper_Front", "Mount_Bumper"] }],
-  bumper_rear: [{ key: "rear", names: ["Mount_Bumper_Rear"] }],
-  winch: [{ key: "winch", names: ["Mount_Winch"] }],
-  roof_rack: [{ key: "roof", names: ["Mount_Roof_Rack", "Mount_Roof"] }],
-  lightbar_roof: [{ key: "roof-lightbar", names: ["Mount_Lightbar_Roof"] }],
-  headlights: [
-    { key: "L", names: ["Mount_Headlight_L"] },
-    { key: "R", names: ["Mount_Headlight_R"] },
-  ],
-  taillights: [
-    { key: "L", names: ["Mount_Taillight_L"] },
-    { key: "R", names: ["Mount_Taillight_R"] },
-  ],
-  doors: [
-    { key: "FL", names: ["Mount_Door_FL"] },
-    { key: "FR", names: ["Mount_Door_FR"], flip: true },
-    { key: "RL", names: ["Mount_Door_RL"] },
-    { key: "RR", names: ["Mount_Door_RR"], flip: true },
-  ],
-  hood: [{ key: "hood", names: ["Mount_Hood"] }],
-  snorkel: [{ key: "snorkel", names: ["Mount_Snorkel"] }],
-  spare_wheel: [{ key: "spare", names: ["Mount_Spare_Wheel"] }],
-};
+const WHEEL_MOUNTS = [
+  { key: "FL", names: ["Mount_Wheel_FL", "Mount_FL"] },
+  { key: "FR", names: ["Mount_Wheel_FR", "Mount_FR"], flip: true },
+  { key: "RL", names: ["Mount_Wheel_RL", "Mount_RL"] },
+  { key: "RR", names: ["Mount_Wheel_RR", "Mount_RR"], flip: true },
+];
 
-const MOUNT_NAMES = [];
-Object.keys(MOUNT_CONFIG).forEach((category) => {
-  MOUNT_CONFIG[category].forEach((entry) => {
-    entry.names.forEach((name) => {
-      if (MOUNT_NAMES.indexOf(name) < 0) MOUNT_NAMES.push(name);
-    });
+const WHEEL_MOUNT_NAMES = [];
+WHEEL_MOUNTS.forEach((entry) => {
+  entry.names.forEach((name) => {
+    if (WHEEL_MOUNT_NAMES.indexOf(name) < 0) WHEEL_MOUNT_NAMES.push(name);
   });
 });
+
+const LEGACY_WHEELS = { Wheel_FL: true, Wheel_FR: true, Wheel_RL: true, Wheel_RR: true };
+
+function isStockWheel(name) {
+  return name.indexOf("Stock_Wheel") === 0 || !!LEGACY_WHEELS[name];
+}
 
 function findMounts(object) {
   const found = {};
   object.updateMatrixWorld(true);
   const inverseRoot = new Matrix4().copy(object.matrixWorld).invert();
-  MOUNT_NAMES.forEach((name) => {
+  WHEEL_MOUNT_NAMES.forEach((name) => {
     const node = object.getObjectByName(name);
     if (!node) return;
     node.updateMatrixWorld(true);
@@ -116,8 +98,8 @@ function findMounts(object) {
   return found;
 }
 
-function categoryMounts(category, mounts) {
-  return (MOUNT_CONFIG[category] || []).map((entry) => {
+function wheelMounts(mounts) {
+  return WHEEL_MOUNTS.map((entry) => {
     let mount = null;
     for (let i = 0; i < entry.names.length; i += 1) {
       if (mounts[entry.names[i]]) {
@@ -127,6 +109,25 @@ function categoryMounts(category, mounts) {
     }
     return mount ? { key: entry.key, mount, flip: !!entry.flip } : null;
   }).filter(Boolean);
+}
+
+function collectVisibleBounds(root, target, meshBox) {
+  target.makeEmpty();
+  const walk = (obj) => {
+    if (!obj.visible) return;
+    if (obj.isMesh && obj.geometry) {
+      const geom = obj.geometry;
+      if (!geom.boundingBox) geom.computeBoundingBox();
+      if (geom.boundingBox && !geom.boundingBox.isEmpty()) {
+        meshBox.copy(geom.boundingBox).applyMatrix4(obj.matrixWorld);
+        target.union(meshBox);
+      }
+    }
+    const children = obj.children;
+    for (let i = 0; i < children.length; i += 1) walk(children[i]);
+  };
+  root.updateWorldMatrix(true, true);
+  walk(root);
 }
 
 function MountedPart({ part, mount, flip, onGeometryChange }) {
@@ -186,65 +187,167 @@ class PartBoundary extends Component {
   }
 }
 
-export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapabilities, onGeometryChange }) {
+function WheelSystem({ object, parts, equippedParts, onMountCapabilities, onGeometryChange }) {
   const mounts = useMemo(() => findMounts(object), [object]);
+  const resolved = useMemo(() => wheelMounts(mounts), [mounts]);
+  const ready = resolved.length === WHEEL_MOUNTS.length;
+  const part = useMemo(() => {
+    const id = slotId(equippedParts && equippedParts.wheel);
+    return (parts || []).find((item) => Number(item.id) === id) || null;
+  }, [parts, equippedParts]);
+
+  useEffect(() => {
+    if (onMountCapabilities) onMountCapabilities({ wheel: ready });
+  }, [ready, onMountCapabilities]);
+
+  useLayoutEffect(() => {
+    const hide = !!(part && ready);
+    object.traverse((node) => {
+      if (isStockWheel(node.name || "")) node.visible = !hide;
+    });
+    if (onGeometryChange) onGeometryChange();
+    return () => {
+      object.traverse((node) => {
+        if (isStockWheel(node.name || "")) node.visible = true;
+      });
+    };
+  }, [object, part, ready, onGeometryChange]);
+
+  if (!part || !ready) return null;
+  return (
+    <group>
+      {resolved.map((entry) => (
+        <PartBoundary key={"wheel-" + entry.key + "-" + part.id} resetKey={String(part.id)}>
+          <Suspense fallback={null}>
+            <MountedPart
+              part={part}
+              mount={entry.mount}
+              flip={entry.flip}
+              onGeometryChange={onGeometryChange}
+            />
+          </Suspense>
+        </PartBoundary>
+      ))}
+    </group>
+  );
+}
+
+function PlacedAccessory({ category, part, placement, onGeometryChange }) {
+  const { scene } = useGLTF(part.glb_url, DRACO);
+  const clone = useMemo(() => scene.clone(true), [scene]);
+  const group = useRef(null);
+  const { activePart, registerGizmo, gizmoLock } = useGarage();
+  const active = activePart === category;
+  const signature = placementSignature(placement);
+
+  useLayoutEffect(() => {
+    clone.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    if (onGeometryChange) onGeometryChange();
+  }, [clone, onGeometryChange]);
+
+  useLayoutEffect(() => {
+    const node = group.current;
+    if (!node || gizmoLock.current) return;
+    node.position.set(placement.position[0], placement.position[1], placement.position[2]);
+    node.rotation.set(placement.rotation[0], placement.rotation[1], placement.rotation[2]);
+    node.scale.set(placement.scale[0], placement.scale[1], placement.scale[2]);
+  }, [signature, placement, gizmoLock]);
+
+  useLayoutEffect(() => {
+    if (!active) return undefined;
+    const node = group.current;
+    registerGizmo(node);
+    return () => {
+      registerGizmo((current) => (current === node ? null : current));
+    };
+  }, [active, registerGizmo]);
+
+  return (
+    <group ref={group}>
+      <primitive object={clone} dispose={null} />
+    </group>
+  );
+}
+
+function AccessorySystem({ parts, equippedParts, onGeometryChange }) {
   const byId = useMemo(() => {
     const result = {};
     (parts || []).forEach((part) => { result[Number(part.id)] = part; });
     return result;
   }, [parts]);
-  const attachmentState = useMemo(() => {
-    const selected = {};
-    const resolved = {};
-    const capabilities = {};
-    Object.keys(MOUNT_CONFIG).forEach((category) => {
-      selected[category] = byId[Number(equippedParts && equippedParts[category])];
-      resolved[category] = categoryMounts(category, mounts);
-      capabilities[category] = resolved[category].length === MOUNT_CONFIG[category].length;
-    });
-    return { selected, resolved, capabilities };
-  }, [mounts, byId, equippedParts]);
-  const selected = attachmentState.selected;
-  const resolvedMounts = attachmentState.resolved;
-  const capabilities = attachmentState.capabilities;
-
-  useEffect(() => {
-    if (onMountCapabilities) onMountCapabilities(capabilities);
-  }, [capabilities, onMountCapabilities]);
-
-  useLayoutEffect(() => {
-    const hidden = [];
-    if (selected.wheel && capabilities.wheel) {
-      ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"].forEach((name) => {
-        const node = object.getObjectByName(name);
-        if (node && node.parent) {
-          hidden.push({ node, parent: node.parent });
-          node.parent.remove(node);
-        }
-      });
-    }
-    return () => hidden.forEach((entry) => { entry.parent.add(entry.node); });
-  }, [object, selected.wheel, capabilities.wheel]);
 
   return (
     <group>
-      {Object.keys(MOUNT_CONFIG).map((category) => {
-        const part = selected[category];
-        if (!part || !capabilities[category]) return null;
-        return resolvedMounts[category].map((entry) => (
-          <PartBoundary key={category + "-" + entry.key + "-" + part.id} resetKey={String(part.id)}>
+      {ACCESSORY_CATEGORIES.map((category) => {
+        const slot = equippedParts && equippedParts[category];
+        const part = byId[slotId(slot)];
+        if (!part || !slot || !slot.position) return null;
+        return (
+          <PartBoundary key={category + "-" + part.id} resetKey={category + "-" + part.id}>
             <Suspense fallback={null}>
-              <MountedPart
+              <PlacedAccessory
+                category={category}
                 part={part}
-                mount={entry.mount}
-                flip={entry.flip}
+                placement={slot}
                 onGeometryChange={onGeometryChange}
               />
             </Suspense>
           </PartBoundary>
-        ));
+        );
       })}
     </group>
+  );
+}
+
+export function AccessoryGizmo() {
+  const { gizmoObject, gizmoMode, gizmoLock, activePart, commitPlacement } = useGarage();
+  const controls = useRef(null);
+  const { gl } = useThree();
+
+  useEffect(() => {
+    const el = gl.domElement;
+    const onDown = () => {
+      if (controls.current && controls.current.axis) gizmoLock.current = true;
+    };
+    const onUp = () => {
+      if (!controls.current || !controls.current.dragging) gizmoLock.current = false;
+    };
+    el.addEventListener("pointerdown", onDown, true);
+    el.addEventListener("pointerup", onUp, true);
+    el.addEventListener("pointercancel", onUp, true);
+    return () => {
+      el.removeEventListener("pointerdown", onDown, true);
+      el.removeEventListener("pointerup", onUp, true);
+      el.removeEventListener("pointercancel", onUp, true);
+    };
+  }, [gl, gizmoLock]);
+
+  if (!gizmoObject || !activePart || activePart === "wheel") return null;
+  return (
+    <TransformControls
+      ref={controls}
+      object={gizmoObject}
+      mode={gizmoMode}
+      space="local"
+      size={0.75}
+      onMouseDown={() => {
+        gizmoLock.current = true;
+      }}
+      onMouseUp={() => {
+        gizmoLock.current = false;
+        const node = gizmoObject;
+        commitPlacement(activePart, {
+          position: [node.position.x, node.position.y, node.position.z],
+          rotation: [node.rotation.x, node.rotation.y, node.rotation.z],
+          scale: [node.scale.x, node.scale.y, node.scale.z],
+        });
+      }}
+    />
   );
 }
 
@@ -398,14 +501,23 @@ export function ProceduralRig({ style }) {
   );
 }
 
+function layoutKey(equippedParts) {
+  const wheel = slotId(equippedParts && equippedParts.wheel) || 0;
+  const accessories = ACCESSORY_CATEGORIES.map((category) => slotId(equippedParts && equippedParts[category]) || 0);
+  return wheel + ":" + accessories.join(".");
+}
+
 function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
   const { scene } = useGLTF(url, DRACO);
   const clone = useMemo(() => scene.clone(true), [scene]);
   const vehicleGroup = useRef(null);
+  const bodyGroup = useRef(null);
   const groundFrames = useRef(4);
   const groundBox = useMemo(() => new Box3(), []);
+  const meshBox = useMemo(() => new Box3(), []);
   const surfacePoint = useMemo(() => new Vector3(), []);
   const parentScale = useMemo(() => new Vector3(), []);
+  const fitted = layoutKey(equippedParts);
   const horizontalCenter = useMemo(() => {
     const box = new Box3().setFromObject(clone);
     const center = box.getCenter(new Vector3());
@@ -427,31 +539,38 @@ function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
 
   useEffect(() => {
     requestGroundSnap();
-  }, [parts, equippedParts, requestGroundSnap]);
+  }, [fitted, parts, requestGroundSnap]);
 
   useFrame(() => {
     const group = vehicleGroup.current;
-    if (!group || groundFrames.current <= 0) return;
+    const body = bodyGroup.current;
+    if (!group || !body || groundFrames.current <= 0) return;
     groundFrames.current -= 1;
-    group.updateMatrixWorld(true);
-    groundBox.setFromObject(group);
-    if (!Number.isFinite(groundBox.min.y) || !group.parent) return;
+    collectVisibleBounds(body, groundBox, meshBox);
+    if (groundBox.isEmpty() || !group.parent) return;
     surfacePoint.set(0, 0, 0);
     group.parent.localToWorld(surfacePoint);
     group.parent.getWorldScale(parentScale);
     const scaleY = Math.abs(parentScale.y) > 0.000001 ? parentScale.y : 1;
     group.position.y += (surfacePoint.y - groundBox.min.y) / scaleY;
     group.updateMatrixWorld(true);
-  });
+  }, -2);
 
   return (
     <group ref={vehicleGroup} position={horizontalCenter}>
-      <primitive object={clone} dispose={null} />
-      <PartAttachmentSystem
-        object={clone}
+      <group ref={bodyGroup}>
+        <primitive object={clone} dispose={null} />
+        <WheelSystem
+          object={clone}
+          parts={parts}
+          equippedParts={equippedParts}
+          onMountCapabilities={onMountCapabilities}
+          onGeometryChange={requestGroundSnap}
+        />
+      </group>
+      <AccessorySystem
         parts={parts}
         equippedParts={equippedParts}
-        onMountCapabilities={onMountCapabilities}
         onGeometryChange={requestGroundSnap}
       />
     </group>

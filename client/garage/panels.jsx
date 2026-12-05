@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { useGarage } from "./context.jsx";
+import { slotId } from "./placements.js";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -296,8 +297,8 @@ function PartsBrowser() {
   const { parts, equippedParts, equipPart, mountCapabilities } = useGarage();
   const [tab, setTab] = useState("wheel");
   const visible = parts.filter((part) => part.category === tab);
-  const equippedId = Number(equippedParts[tab]) || null;
-  const unsupported = mountCapabilities && mountCapabilities[tab] === false;
+  const equippedId = slotId(equippedParts[tab]);
+  const unsupported = tab === "wheel" && mountCapabilities && mountCapabilities.wheel === false;
   const counts = {};
   PART_TABS.forEach((item) => { counts[item.id] = 0; });
   parts.forEach((part) => {
@@ -334,8 +335,8 @@ function PartsBrowser() {
         >
           <span className="part-shot part-reset-shot">×</span>
           <span className="part-copy">
-            <span className="part-name">სტანდარტული / მოხსნა</span>
-            <span className="part-spec">ქარხნული მდგომარეობა</span>
+            <span className="part-name">{tab === "wheel" ? "სტანდარტული / ქარხნული" : "მოხსნა"}</span>
+            <span className="part-spec">{tab === "wheel" ? "ქარხნული მდგომარეობა" : "ნაწილის მოხსნა"}</span>
           </span>
         </button>
         {visible.map((part) => {
@@ -406,6 +407,36 @@ function LightingControls() {
         />
       </div>
     </section>
+  );
+}
+
+export function GizmoBar() {
+  const { activePart, parts, equippedParts, gizmoMode, setGizmoMode, equipPart } = useGarage();
+  const slot = activePart ? equippedParts[activePart] : null;
+  const partId = slotId(slot);
+  if (!activePart || activePart === "wheel" || !partId) return null;
+  const part = parts.find((item) => Number(item.id) === partId);
+  const modes = [
+    ["translate", "Move"],
+    ["rotate", "Rotate"],
+    ["scale", "Scale"],
+  ];
+  return (
+    <div className="gizmo-bar" role="toolbar" aria-label="ნაწილის განთავსება">
+      <span className="gizmo-name">{part ? part.name : "ნაწილი"}</span>
+      {modes.map(([mode, label]) => (
+        <button
+          key={mode}
+          type="button"
+          className={gizmoMode === mode ? "on" : ""}
+          aria-pressed={gizmoMode === mode}
+          onClick={() => setGizmoMode(mode)}
+        >
+          {label}
+        </button>
+      ))}
+      <button type="button" className="danger" onClick={() => equipPart(activePart, null)}>Delete</button>
+    </div>
   );
 }
 
