@@ -1,9 +1,10 @@
 import { Html, RoundedBox, TransformControls, useGLTF } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { Box3, Matrix4, MathUtils, Quaternion, Vector3 } from "three";
+import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Box3, MathUtils, Vector3 } from "three";
 import { useGarage } from "../context.jsx";
 import { ACCESSORY_CATEGORIES, placementSignature, slotId } from "../placements.js";
+import { TURNTABLE_RING_RADIUS } from "./garage-room.jsx";
 
 const BODY = "#46505b";
 const TRIM = "#0f1114";
@@ -67,48 +68,16 @@ const WHEEL_MOUNTS = [
   { key: "RR", names: ["Mount_Wheel_RR", "Mount_RR"], flip: true },
 ];
 
-const WHEEL_MOUNT_NAMES = [];
-WHEEL_MOUNTS.forEach((entry) => {
-  entry.names.forEach((name) => {
-    if (WHEEL_MOUNT_NAMES.indexOf(name) < 0) WHEEL_MOUNT_NAMES.push(name);
-  });
-});
-
-const LEGACY_WHEELS = { Wheel_FL: true, Wheel_FR: true, Wheel_RL: true, Wheel_RR: true };
+const TARGET_FOOTPRINT = TURNTABLE_RING_RADIUS * 2 * 0.7;
 
 function isStockWheel(name) {
-  return name.indexOf("Stock_Wheel") === 0 || !!LEGACY_WHEELS[name];
+  return name.indexOf("Stock_Wheel") === 0;
 }
 
-function findMounts(object) {
-  const found = {};
-  object.updateMatrixWorld(true);
-  const inverseRoot = new Matrix4().copy(object.matrixWorld).invert();
-  WHEEL_MOUNT_NAMES.forEach((name) => {
-    const node = object.getObjectByName(name);
-    if (!node) return;
-    node.updateMatrixWorld(true);
-    const relative = new Matrix4().multiplyMatrices(inverseRoot, node.matrixWorld);
-    const position = new Vector3();
-    const quaternion = new Quaternion();
-    const scale = new Vector3();
-    relative.decompose(position, quaternion, scale);
-    found[name] = { name, position, quaternion };
+function showEntireModel(object) {
+  object.traverse((node) => {
+    node.visible = true;
   });
-  return found;
-}
-
-function wheelMounts(mounts) {
-  return WHEEL_MOUNTS.map((entry) => {
-    let mount = null;
-    for (let i = 0; i < entry.names.length; i += 1) {
-      if (mounts[entry.names[i]]) {
-        mount = mounts[entry.names[i]];
-        break;
-      }
-    }
-    return mount ? { key: entry.key, mount, flip: !!entry.flip } : null;
-  }).filter(Boolean);
 }
 
 function collectVisibleBounds(root, target, meshBox) {
@@ -130,7 +99,7 @@ function collectVisibleBounds(root, target, meshBox) {
   walk(root);
 }
 
-function MountedPart({ part, mount, flip, onGeometryChange }) {
+function MountedPart({ part, position, flip, onGeometryChange }) {
   const { scene } = useGLTF(part.glb_url, DRACO);
   const clone = useMemo(() => scene.clone(true), [scene]);
   const animated = useRef(null);
@@ -161,8 +130,8 @@ function MountedPart({ part, mount, flip, onGeometryChange }) {
   }, [onGeometryChange]);
 
   return (
-    <group position={mount.position} quaternion={mount.quaternion}>
-      <group position={[0, offsetY, 0]} rotation={[0, flip ? Math.PI : 0, 0]}>
+    <group position={position} rotation={[0, flip ? Math.PI : 0, 0]}>
+      <group position={[0, offsetY, 0]}>
         <group ref={animated} scale={0.001}>
           <primitive object={clone} dispose={null} />
         </group>
@@ -188,13 +157,34 @@ class PartBoundary extends Component {
 }
 
 function WheelSystem({ object, parts, equippedParts, onMountCapabilities, onGeometryChange }) {
-  const mounts = useMemo(() => findMounts(object), [object]);
-  const resolved = useMemo(() => wheelMounts(mounts), [mounts]);
-  const ready = resolved.length === WHEEL_MOUNTS.length;
+  const anchor = useRef(null);
+  const [mountPoints, setMountPoints] = useState(null);
   const part = useMemo(() => {
     const id = slotId(equippedParts && equippedParts.wheel);
     return (parts || []).find((item) => Number(item.id) === id) || null;
   }, [parts, equippedParts]);
+  const ready = !!(mountPoints && WHEEL_MOUNTS.every((entry) => mountPoints[entry.key]));
+
+  useLayoutEffect(() => {
+    const root = anchor.current;
+    if (!root) return;
+    object.updateWorldMatrix(true, true);
+    root.updateWorldMatrix(true, true);
+    const next = {};
+    WHEEL_MOUNTS.forEach((entry) => {
+      let node = null;
+      for (let i = 0; i < entry.names.length; i += 1) {
+        node = object.getObjectByName(entry.names[i]);
+        if (node) break;
+      }
+      if (!node) return;
+      const position = new Vector3();
+      node.getWorldPosition(position);
+      root.worldToLocal(position);
+      next[entry.key] = [position.x, position.y, position.z];
+    });
+    setMountPoints(WHEEL_MOUNTS.every((entry) => next[entry.key]) ? next : null);
+  }, [object]);
 
   useEffect(() => {
     if (onMountCapabilities) onMountCapabilities({ wheel: ready });
@@ -202,32 +192,30 @@ function WheelSystem({ object, parts, equippedParts, onMountCapabilities, onGeom
 
   useLayoutEffect(() => {
     const hide = !!(part && ready);
-    object.traverse((node) => {
-      if (isStockWheel(node.name || "")) node.visible = !hide;
-    });
-    if (onGeometryChange) onGeometryChange();
-    return () => {
+    showEntireModel(object);
+    if (hide) {
       object.traverse((node) => {
-        if (isStockWheel(node.name || "")) node.visible = true;
+        if (isStockWheel(node.name || "")) node.visible = false;
       });
-    };
+    }
+    if (onGeometryChange) onGeometryChange();
+    return () => showEntireModel(object);
   }, [object, part, ready, onGeometryChange]);
 
-  if (!part || !ready) return null;
   return (
-    <group>
-      {resolved.map((entry) => (
+    <group ref={anchor}>
+      {part && ready ? WHEEL_MOUNTS.map((entry) => (
         <PartBoundary key={"wheel-" + entry.key + "-" + part.id} resetKey={String(part.id)}>
           <Suspense fallback={null}>
             <MountedPart
               part={part}
-              mount={entry.mount}
-              flip={entry.flip}
+              position={mountPoints[entry.key]}
+              flip={!!entry.flip}
               onGeometryChange={onGeometryChange}
             />
           </Suspense>
         </PartBoundary>
-      ))}
+      )) : null}
     </group>
   );
 }
@@ -518,10 +506,13 @@ function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
   const surfacePoint = useMemo(() => new Vector3(), []);
   const parentScale = useMemo(() => new Vector3(), []);
   const fitted = layoutKey(equippedParts);
-  const horizontalCenter = useMemo(() => {
+  const layout = useMemo(() => {
     const box = new Box3().setFromObject(clone);
     const center = box.getCenter(new Vector3());
-    return [-center.x, 0, -center.z];
+    const size = box.getSize(new Vector3());
+    const span = Math.max(size.x, size.z);
+    const fit = span > 0.001 ? TARGET_FOOTPRINT / span : 1;
+    return { center: [-center.x, 0, -center.z], fit: fit };
   }, [clone]);
   const requestGroundSnap = useCallback(() => {
     groundFrames.current = Math.max(groundFrames.current, 3);
@@ -557,22 +548,24 @@ function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
   }, -2);
 
   return (
-    <group ref={vehicleGroup} position={horizontalCenter}>
-      <group ref={bodyGroup}>
-        <primitive object={clone} dispose={null} />
-        <WheelSystem
-          object={clone}
+    <group ref={vehicleGroup} scale={layout.fit}>
+      <group position={layout.center}>
+        <group ref={bodyGroup}>
+          <primitive object={clone} dispose={null} />
+          <WheelSystem
+            object={clone}
+            parts={parts}
+            equippedParts={equippedParts}
+            onMountCapabilities={onMountCapabilities}
+            onGeometryChange={requestGroundSnap}
+          />
+        </group>
+        <AccessorySystem
           parts={parts}
           equippedParts={equippedParts}
-          onMountCapabilities={onMountCapabilities}
           onGeometryChange={requestGroundSnap}
         />
       </group>
-      <AccessorySystem
-        parts={parts}
-        equippedParts={equippedParts}
-        onGeometryChange={requestGroundSnap}
-      />
     </group>
   );
 }

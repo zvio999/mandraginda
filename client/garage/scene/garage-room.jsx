@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { CanvasTexture, Color, RepeatWrapping, SRGBColorSpace } from "three";
 
 export const WALL_Z = -8.5;
+export const TURNTABLE_RING_RADIUS = 2.92;
 const ROOM_HALF_WIDTH = 13;
 const CEILING_Y = 7;
 
@@ -223,7 +224,7 @@ export function Turntable({ spin, scanning, children }) {
         <meshStandardMaterial color="#15181d" metalness={0.75} roughness={0.35} />
       </mesh>
       <mesh ref={ring} position={[0, 0.125, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[2.92, 3.0, 128]} />
+        <ringGeometry args={[TURNTABLE_RING_RADIUS, TURNTABLE_RING_RADIUS + 0.08, 128]} />
         <meshBasicMaterial color={[2.2, 1, 0.25]} toneMapped={false} />
       </mesh>
       <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
