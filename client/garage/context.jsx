@@ -2,6 +2,22 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 const GarageContext = createContext(null);
 const ANGLES = ["front", "side", "rear", "detail"];
+const PART_CATEGORIES = [
+  "wheel", "bumper_front", "bumper_rear", "winch", "roof_rack", "lightbar_roof",
+  "headlights", "taillights", "doors", "hood", "snorkel", "spare_wheel",
+];
+
+function emptyEquippedParts() {
+  const result = {};
+  PART_CATEGORIES.forEach((category) => { result[category] = null; });
+  return result;
+}
+
+function normalizeCategory(category) {
+  if (category === "roof") return "roof_rack";
+  if (category === "bumper") return "bumper_front";
+  return category;
+}
 
 export function useGarage() {
   const value = useContext(GarageContext);
@@ -34,6 +50,13 @@ function fileName(url) {
 
 function fromPayload(payload) {
   const car = payload.car || {};
+  const equipped = Object.assign({}, payload.equipped_parts || {});
+  if (!equipped.roof_rack && equipped.roof) equipped.roof_rack = equipped.roof;
+  if (!equipped.bumper_front && equipped.bumper) equipped.bumper_front = equipped.bumper;
+  const normalizedEquipped = emptyEquippedParts();
+  PART_CATEGORIES.forEach((category) => {
+    normalizedEquipped[category] = Number(equipped[category]) || null;
+  });
   return {
     photos: (payload.photos || []).map((photo) => ({
       id: String(photo.id),
@@ -51,8 +74,8 @@ function fromPayload(payload) {
     },
     status: car.model_status === "ready" && car.model_url ? "ready" : "processing",
     modelUrl: car.model_url || null,
-    parts: payload.parts || [],
-    equippedParts: Object.assign({ wheel: null, roof: null, bumper: null }, payload.equipped_parts || {}),
+    parts: (payload.parts || []).map((part) => Object.assign({}, part, { category: normalizeCategory(part.category) })),
+    equippedParts: normalizedEquipped,
   };
 }
 
@@ -68,7 +91,7 @@ export function GarageProvider({ boot, children }) {
   const [status, setStatus] = useState("processing");
   const [modelUrl, setModelUrl] = useState(null);
   const [parts, setParts] = useState([]);
-  const [equippedParts, setEquippedParts] = useState({ wheel: null, roof: null, bumper: null });
+  const [equippedParts, setEquippedParts] = useState(emptyEquippedParts);
   const [mountCapabilities, setMountCapabilities] = useState(null);
   const [camera, setCamera] = useState(null);
   const [spin, setSpin] = useState(true);

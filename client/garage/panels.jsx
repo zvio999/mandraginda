@@ -32,9 +32,18 @@ const LIGHT_COLORS = [
   { id: "white", label: "ცივი თეთრი", value: "#dfe8f3" },
 ];
 const PART_TABS = [
-  { id: "wheel", label: "დისკები და საბურავები", short: "დისკები" },
-  { id: "roof", label: "სახურავი", short: "სახურავი" },
-  { id: "bumper", label: "ბამპერი", short: "ბამპერი" },
+  { id: "wheel", label: "დისკები და საბურავები" },
+  { id: "bumper_front", label: "წინა ბამპერი" },
+  { id: "bumper_rear", label: "უკანა ბამპერი" },
+  { id: "winch", label: "ჯალამბარი" },
+  { id: "roof_rack", label: "სახურავის საბარგული" },
+  { id: "lightbar_roof", label: "სახურავის ლედი ბარი" },
+  { id: "headlights", label: "წინა ფარები" },
+  { id: "taillights", label: "უკანა ფარები" },
+  { id: "doors", label: "კარები / მილის კარები" },
+  { id: "hood", label: "კაპოტი" },
+  { id: "snorkel", label: "შნორკელი" },
+  { id: "spare_wheel", label: "სათადარიგო ბორბალი" },
 ];
 const SPEC_FIELDS = [
   { key: "model", label: "მარკა/მოდელი" },
@@ -289,23 +298,28 @@ function PartsBrowser() {
   const visible = parts.filter((part) => part.category === tab);
   const equippedId = Number(equippedParts[tab]) || null;
   const unsupported = mountCapabilities && mountCapabilities[tab] === false;
+  const counts = {};
+  PART_TABS.forEach((item) => { counts[item.id] = 0; });
+  parts.forEach((part) => {
+    if (counts[part.category] !== undefined) counts[part.category] += 1;
+  });
 
   return (
     <section className="block">
-      <div role="tablist" aria-label="ნაწილების კატეგორიები" className="tabs">
-        {PART_TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-label={item.label}
-            aria-selected={item.id === tab}
-            className={item.id === tab ? "on" : ""}
-            onClick={() => setTab(item.id)}
-          >
-            {item.short}
-          </button>
-        ))}
+      <div className="tuning-category-picker">
+        <label>
+          <span>ნაწილის კატეგორია</span>
+          <select value={tab} onChange={(event) => setTab(event.target.value)}>
+            {PART_TABS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label + " · " + counts[item.id]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className={visible.length ? "category-count" : "category-count empty"}>
+          {visible.length ? visible.length + " ნაწილი" : "ჯერ ცარიელია"}
+        </span>
       </div>
       {unsupported ? (
         <p className="mount-notice">ამ მოდელზე ტიუნინგის წერტილები ჯერ არ არის დამატებული</p>

@@ -58,7 +58,45 @@ export function Wheel({ position, mirrored, style }) {
   );
 }
 
-const MOUNT_NAMES = ["Mount_FL", "Mount_FR", "Mount_RL", "Mount_RR", "Mount_Roof", "Mount_Bumper"];
+const MOUNT_CONFIG = {
+  wheel: [
+    { key: "FL", names: ["Mount_Wheel_FL", "Mount_FL"] },
+    { key: "FR", names: ["Mount_Wheel_FR", "Mount_FR"], flip: true },
+    { key: "RL", names: ["Mount_Wheel_RL", "Mount_RL"] },
+    { key: "RR", names: ["Mount_Wheel_RR", "Mount_RR"], flip: true },
+  ],
+  bumper_front: [{ key: "front", names: ["Mount_Bumper_Front", "Mount_Bumper"] }],
+  bumper_rear: [{ key: "rear", names: ["Mount_Bumper_Rear"] }],
+  winch: [{ key: "winch", names: ["Mount_Winch"] }],
+  roof_rack: [{ key: "roof", names: ["Mount_Roof_Rack", "Mount_Roof"] }],
+  lightbar_roof: [{ key: "roof-lightbar", names: ["Mount_Lightbar_Roof"] }],
+  headlights: [
+    { key: "L", names: ["Mount_Headlight_L"] },
+    { key: "R", names: ["Mount_Headlight_R"] },
+  ],
+  taillights: [
+    { key: "L", names: ["Mount_Taillight_L"] },
+    { key: "R", names: ["Mount_Taillight_R"] },
+  ],
+  doors: [
+    { key: "FL", names: ["Mount_Door_FL"] },
+    { key: "FR", names: ["Mount_Door_FR"], flip: true },
+    { key: "RL", names: ["Mount_Door_RL"] },
+    { key: "RR", names: ["Mount_Door_RR"], flip: true },
+  ],
+  hood: [{ key: "hood", names: ["Mount_Hood"] }],
+  snorkel: [{ key: "snorkel", names: ["Mount_Snorkel"] }],
+  spare_wheel: [{ key: "spare", names: ["Mount_Spare_Wheel"] }],
+};
+
+const MOUNT_NAMES = [];
+Object.keys(MOUNT_CONFIG).forEach((category) => {
+  MOUNT_CONFIG[category].forEach((entry) => {
+    entry.names.forEach((name) => {
+      if (MOUNT_NAMES.indexOf(name) < 0) MOUNT_NAMES.push(name);
+    });
+  });
+});
 
 function findMounts(object) {
   const found = {};
@@ -76,6 +114,19 @@ function findMounts(object) {
     found[name] = { name, position, quaternion };
   });
   return found;
+}
+
+function categoryMounts(category, mounts) {
+  return (MOUNT_CONFIG[category] || []).map((entry) => {
+    let mount = null;
+    for (let i = 0; i < entry.names.length; i += 1) {
+      if (mounts[entry.names[i]]) {
+        mount = mounts[entry.names[i]];
+        break;
+      }
+    }
+    return mount ? { key: entry.key, mount, flip: !!entry.flip } : null;
+  }).filter(Boolean);
 }
 
 function MountedPart({ part, mount, flip }) {
@@ -134,14 +185,20 @@ export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapa
     (parts || []).forEach((part) => { result[Number(part.id)] = part; });
     return result;
   }, [parts]);
-  const wheel = byId[Number(equippedParts && equippedParts.wheel)];
-  const roof = byId[Number(equippedParts && equippedParts.roof)];
-  const bumper = byId[Number(equippedParts && equippedParts.bumper)];
-  const capabilities = useMemo(() => ({
-    wheel: !!(mounts.Mount_FL && mounts.Mount_FR && mounts.Mount_RL && mounts.Mount_RR),
-    roof: !!mounts.Mount_Roof,
-    bumper: !!mounts.Mount_Bumper,
-  }), [mounts]);
+  const attachmentState = useMemo(() => {
+    const selected = {};
+    const resolved = {};
+    const capabilities = {};
+    Object.keys(MOUNT_CONFIG).forEach((category) => {
+      selected[category] = byId[Number(equippedParts && equippedParts[category])];
+      resolved[category] = categoryMounts(category, mounts);
+      capabilities[category] = resolved[category].length === MOUNT_CONFIG[category].length;
+    });
+    return { selected, resolved, capabilities };
+  }, [mounts, byId, equippedParts]);
+  const selected = attachmentState.selected;
+  const resolvedMounts = attachmentState.resolved;
+  const capabilities = attachmentState.capabilities;
 
   useEffect(() => {
     if (onMountCapabilities) onMountCapabilities(capabilities);
@@ -149,7 +206,7 @@ export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapa
 
   useLayoutEffect(() => {
     const hidden = [];
-    if (wheel && capabilities.wheel) {
+    if (selected.wheel && capabilities.wheel) {
       ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"].forEach((name) => {
         const node = object.getObjectByName(name);
         if (node) {
@@ -159,27 +216,21 @@ export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapa
       });
     }
     return () => hidden.forEach((obj) => { obj.visible = true; });
-  }, [object, wheel, capabilities]);
+  }, [object, selected.wheel, capabilities.wheel]);
 
   return (
     <group>
-      {wheel && capabilities.wheel ? ["FL", "FR", "RL", "RR"].map((corner) => (
-        <PartBoundary key={"wheel-" + corner + "-" + wheel.id} resetKey={String(wheel.id)}>
-          <Suspense fallback={null}>
-            <MountedPart part={wheel} mount={mounts["Mount_" + corner]} flip={corner === "FR" || corner === "RR"} />
-          </Suspense>
-        </PartBoundary>
-      )) : null}
-      {roof && capabilities.roof ? (
-        <PartBoundary resetKey={String(roof.id)}>
-          <Suspense fallback={null}><MountedPart part={roof} mount={mounts.Mount_Roof} /></Suspense>
-        </PartBoundary>
-      ) : null}
-      {bumper && capabilities.bumper ? (
-        <PartBoundary resetKey={String(bumper.id)}>
-          <Suspense fallback={null}><MountedPart part={bumper} mount={mounts.Mount_Bumper} /></Suspense>
-        </PartBoundary>
-      ) : null}
+      {Object.keys(MOUNT_CONFIG).map((category) => {
+        const part = selected[category];
+        if (!part || !capabilities[category]) return null;
+        return resolvedMounts[category].map((entry) => (
+          <PartBoundary key={category + "-" + entry.key + "-" + part.id} resetKey={String(part.id)}>
+            <Suspense fallback={null}>
+              <MountedPart part={part} mount={entry.mount} flip={entry.flip} />
+            </Suspense>
+          </PartBoundary>
+        ));
+      })}
     </group>
   );
 }
