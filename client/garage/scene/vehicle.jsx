@@ -1,4 +1,4 @@
-import { Center, Html, RoundedBox, useGLTF } from "@react-three/drei";
+import { Html, RoundedBox, useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Box3, Matrix4, MathUtils, Quaternion, Vector3 } from "three";
@@ -129,12 +129,19 @@ function categoryMounts(category, mounts) {
   }).filter(Boolean);
 }
 
-function MountedPart({ part, mount, flip }) {
+function MountedPart({ part, mount, flip, wheelBounds, boundKey }) {
   const { scene } = useGLTF(part.glb_url, DRACO);
   const clone = useMemo(() => scene.clone(true), [scene]);
   const animated = useRef(null);
   const targetScale = Number(part.scale) || 1;
   const offsetY = Number(part.offset_y) || 0;
+  const sourceBox = useMemo(() => new Box3().setFromObject(clone), [clone]);
+  const measuredBox = useMemo(() => new Box3(), []);
+  const mountMatrix = useMemo(() => new Matrix4(), []);
+  const offsetMatrix = useMemo(() => new Matrix4(), []);
+  const flipMatrix = useMemo(() => new Matrix4(), []);
+  const scaleMatrix = useMemo(() => new Matrix4(), []);
+  const unitScale = useMemo(() => new Vector3(1, 1, 1), []);
 
   useLayoutEffect(() => {
     clone.traverse((obj) => {
@@ -149,7 +156,22 @@ function MountedPart({ part, mount, flip }) {
     if (!animated.current) return;
     const next = MathUtils.damp(animated.current.scale.x, targetScale, 7, dt);
     animated.current.scale.setScalar(next);
-  });
+    if (wheelBounds && boundKey) {
+      mountMatrix.compose(mount.position, mount.quaternion, unitScale);
+      offsetMatrix.makeTranslation(0, offsetY, 0);
+      flipMatrix.makeRotationY(flip ? Math.PI : 0);
+      scaleMatrix.makeScale(next, next, next);
+      mountMatrix.multiply(offsetMatrix).multiply(flipMatrix).multiply(scaleMatrix);
+      measuredBox.copy(sourceBox).applyMatrix4(mountMatrix);
+      wheelBounds.current[boundKey] = measuredBox.min.y;
+    }
+  }, -1);
+
+  useEffect(() => {
+    return () => {
+      if (wheelBounds && boundKey) delete wheelBounds.current[boundKey];
+    };
+  }, [wheelBounds, boundKey]);
 
   return (
     <group position={mount.position} quaternion={mount.quaternion}>
@@ -178,7 +200,7 @@ class PartBoundary extends Component {
   }
 }
 
-export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapabilities }) {
+export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapabilities, wheelBounds }) {
   const mounts = useMemo(() => findMounts(object), [object]);
   const byId = useMemo(() => {
     const result = {};
@@ -226,7 +248,13 @@ export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapa
         return resolvedMounts[category].map((entry) => (
           <PartBoundary key={category + "-" + entry.key + "-" + part.id} resetKey={String(part.id)}>
             <Suspense fallback={null}>
-              <MountedPart part={part} mount={entry.mount} flip={entry.flip} />
+              <MountedPart
+                part={part}
+                mount={entry.mount}
+                flip={entry.flip}
+                wheelBounds={category === "wheel" ? wheelBounds : null}
+                boundKey={category === "wheel" ? entry.key : ""}
+              />
             </Suspense>
           </PartBoundary>
         ));
@@ -388,10 +416,19 @@ export function ProceduralRig({ style }) {
 function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
   const { scene } = useGLTF(url, DRACO);
   const clone = useMemo(() => scene.clone(true), [scene]);
+  const lift = useRef(null);
+  const wheelBounds = useRef({});
   const fitted = useMemo(() => {
-    const size = new Box3().setFromObject(clone).getSize(new Vector3());
+    const box = new Box3().setFromObject(clone);
+    const size = box.getSize(new Vector3());
+    const center = box.getCenter(new Vector3());
     const longest = Math.max(size.x, size.z) || 1;
-    return { scale: 4.4 / longest };
+    const scale = 4.4 / longest;
+    return {
+      scale,
+      minY: Number.isFinite(box.min.y) ? box.min.y : 0,
+      position: [-center.x * scale, -(Number.isFinite(box.min.y) ? box.min.y : 0) * scale, -center.z * scale],
+    };
   }, [clone]);
 
   useLayoutEffect(() => {
@@ -403,8 +440,19 @@ function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
     });
   }, [clone]);
 
+  useFrame(() => {
+    if (!lift.current) return;
+    let wheelMin = Infinity;
+    Object.keys(wheelBounds.current).forEach((key) => {
+      const value = Number(wheelBounds.current[key]);
+      if (Number.isFinite(value)) wheelMin = Math.min(wheelMin, value);
+    });
+    const rise = Number.isFinite(wheelMin) ? Math.max(0, fitted.minY - wheelMin) * fitted.scale : 0;
+    lift.current.position.y = fitted.position[1] + rise;
+  });
+
   return (
-    <Center top>
+    <group ref={lift} position={fitted.position}>
       <group scale={fitted.scale}>
         <primitive object={clone} dispose={null} />
         <PartAttachmentSystem
@@ -412,9 +460,10 @@ function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
           parts={parts}
           equippedParts={equippedParts}
           onMountCapabilities={onMountCapabilities}
+          wheelBounds={wheelBounds}
         />
       </group>
-    </Center>
+    </group>
   );
 }
 
