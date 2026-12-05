@@ -6,7 +6,6 @@ import {
   CloseIcon,
   ImagePlusIcon,
   LightbulbIcon,
-  LockIcon,
   MountainIcon,
   MouseIcon,
   PanelLeftCloseIcon,
@@ -16,7 +15,6 @@ import {
   PencilIcon,
   RotateIcon,
   TrashIcon,
-  WrenchIcon,
 } from "./icons.jsx";
 
 const ANGLE_LABELS = { front: "წინა", side: "გვერდითა", rear: "უკანა", detail: "დეტალი" };
@@ -34,37 +32,10 @@ const LIGHT_COLORS = [
   { id: "white", label: "ცივი თეთრი", value: "#dfe8f3" },
 ];
 const PART_TABS = [
-  { id: "wheels", label: "დისკები" },
-  { id: "tires", label: "საბურავები" },
-  { id: "bumper", label: "ბამპერი" },
-  { id: "rack", label: "საბარგული" },
+  { id: "wheel", label: "დისკები და საბურავები", short: "დისკები" },
+  { id: "roof", label: "სახურავი", short: "სახურავი" },
+  { id: "bumper", label: "ბამპერი", short: "ბამპერი" },
 ];
-const PARTS = {
-  wheels: [
-    { id: "w1", name: "701 Beadlock", brand: "Method Race", spec: "17x8.5 • ET0", image: "/media/garage/wheel.png", live: true },
-    { id: "w2", name: "Steel 8-Spoke", brand: "Demo", spec: "17x8 • ET0", image: "/media/garage/wheel.png", live: true },
-    { id: "w3", name: "Machete XD", brand: "KMC", spec: "17x9 • ET-38", image: "/media/garage/wheel.png" },
-    { id: "w4", name: "Klassik 6", brand: "Black Rhino", spec: "17x9 • ET-18", image: "/media/garage/wheel.png" },
-  ],
-  tires: [
-    { id: "t1", name: "Mud-Terrain KM3", brand: "BFGoodrich", spec: "35x12.5 R17", image: "/media/garage/tire.png" },
-    { id: "t2", name: "Open Country M/T", brand: "Toyo", spec: "37x12.5 R17", image: "/media/garage/tire.png" },
-    { id: "t3", name: "Razr MT", brand: "Maxxis", spec: "35x12.5 R17", image: "/media/garage/tire.png" },
-    { id: "t4", name: "Trail Grappler", brand: "Nitto", spec: "33x12.5 R17", image: "/media/garage/tire.png" },
-  ],
-  bumper: [
-    { id: "b1", name: "Summit წინა", brand: "ARB", spec: "ფოლადი • ჯალამბარის ბაზით", image: "/media/garage/bumper.png" },
-    { id: "b2", name: "XRC Stubby", brand: "Smittybilt", spec: "მოკლე • D-რგოლები", image: "/media/garage/bumper.png" },
-    { id: "b3", name: "Trail Stubby", brand: "Rough Country", spec: "LED კუბებით", image: "/media/garage/bumper.png" },
-    { id: "b4", name: "Venator", brand: "Fab Fours", spec: "სრული სიგანე", image: "/media/garage/bumper.png" },
-  ],
-  rack: [
-    { id: "r1", name: "Slimline II", brand: "Front Runner", spec: "1255 x 1425 მმ", image: "/media/garage/rack.png" },
-    { id: "r2", name: "Pioneer Platform", brand: "Rhino-Rack", spec: "ალუმინი • 1528 მმ", image: "/media/garage/rack.png" },
-    { id: "r3", name: "Expedition", brand: "Rival 4x4", spec: "LED ბარის საყრდენი", image: "/media/garage/rack.png" },
-    { id: "r4", name: "Trail Rack", brand: "Smittybilt", spec: "გალია • 300 კგ", image: "/media/garage/rack.png" },
-  ],
-};
 const SPEC_FIELDS = [
   { key: "model", label: "მარკა/მოდელი" },
   { key: "year", label: "წელი" },
@@ -72,12 +43,6 @@ const SPEC_FIELDS = [
   { key: "engine", label: "ძრავი" },
   { key: "mods", label: "მოდიფიკაციები", multiline: true },
 ];
-
-function wheelChoice(partKey) {
-  if (partKey === "beadlock") return "w1";
-  if (partKey === "steel") return "w2";
-  return partKey;
-}
 
 export function TopBar() {
   const { specs, status, member } = useGarage();
@@ -303,7 +268,7 @@ export function TuningPanel() {
         <div className="panel-head">
           <div>
             <span className="kicker">Tuning Studio</span>
-            <h2>ტიუნინგი და ნაწილები <span className="soon">მალე</span></h2>
+            <h2>ტიუნინგი და ნაწილები</h2>
           </div>
           <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="პანელის ჩაკეცვა">
             <PanelRightCloseIcon />
@@ -319,59 +284,71 @@ export function TuningPanel() {
 }
 
 function PartsBrowser() {
-  const { wheel, setWheel } = useGarage();
-  const [tab, setTab] = useState("wheels");
-  const [selected, setSelected] = useState(null);
-  const installed = wheelChoice(wheel);
-  const chosen = PARTS[tab].filter((part) => part.id === selected)[0];
-  const canInstall = chosen && chosen.live;
+  const { parts, equippedParts, equipPart, mountCapabilities } = useGarage();
+  const [tab, setTab] = useState("wheel");
+  const visible = parts.filter((part) => part.category === tab);
+  const equippedId = Number(equippedParts[tab]) || null;
+  const unsupported = mountCapabilities && mountCapabilities[tab] === false;
 
   return (
     <section className="block">
       <div role="tablist" aria-label="ნაწილების კატეგორიები" className="tabs">
         {PART_TABS.map((item) => (
-          <button key={item.id} type="button" role="tab" aria-selected={item.id === tab} className={item.id === tab ? "on" : ""} onClick={() => setTab(item.id)}>
-            {item.label}
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-label={item.label}
+            aria-selected={item.id === tab}
+            className={item.id === tab ? "on" : ""}
+            onClick={() => setTab(item.id)}
+          >
+            {item.short}
           </button>
         ))}
       </div>
+      {unsupported ? (
+        <p className="mount-notice">ამ მოდელზე ტიუნინგის წერტილები ჯერ არ არის დამატებული</p>
+      ) : null}
       <div className="part-grid" role="tabpanel">
-        {PARTS[tab].map((part) => {
-          const isSel = selected === part.id || (!selected && installed === part.id && part.live);
+        <button
+          type="button"
+          aria-pressed={!equippedId}
+          className={!equippedId ? "part reset on" : "part reset"}
+          disabled={unsupported}
+          onClick={() => equipPart(tab, null)}
+        >
+          <span className="part-shot part-reset-shot">×</span>
+          <span className="part-copy">
+            <span className="part-name">სტანდარტული / მოხსნა</span>
+            <span className="part-spec">ქარხნული მდგომარეობა</span>
+          </span>
+        </button>
+        {visible.map((part) => {
+          const isSel = equippedId === Number(part.id);
           return (
             <button
               key={part.id}
               type="button"
               aria-pressed={isSel}
               className={isSel ? "part on" : "part"}
-              onClick={() => setSelected(selected === part.id ? null : part.id)}
+              disabled={unsupported}
+              onClick={() => equipPart(tab, part.id)}
             >
               <span className="part-shot">
-                <img src={part.image} alt={part.brand + " " + part.name} />
-                {part.live ? null : <span className="lock"><LockIcon /> მალე</span>}
+                {part.thumbnail_url
+                  ? <img src={part.thumbnail_url} alt="" />
+                  : <span className="part-glb">3D</span>}
               </span>
               <span className="part-copy">
-                <span className="part-brand">{part.brand}</span>
                 <span className="part-name">{part.name}</span>
-                <span className="part-spec">{part.spec}</span>
+                <span className="part-spec">{part.price || "3D ნაწილი"}</span>
               </span>
             </button>
           );
         })}
       </div>
-      <button
-        type="button"
-        className="install"
-        disabled={!canInstall}
-        onClick={() => {
-          if (!canInstall) return;
-          setWheel(installed === chosen.id ? "stock" : chosen.id);
-          setSelected(null);
-        }}
-      >
-        <WrenchIcon />
-        {canInstall ? (installed === chosen.id ? "ქარხნული დისკის დაბრუნება" : "მანქანაზე დამონტაჟება") : "აირჩიე ნაწილი წინასწარი ნახვისთვის"}
-      </button>
+      {!visible.length ? <p className="parts-empty">ამ კატეგორიაში ნაწილები ჯერ არ არის</p> : null}
     </section>
   );
 }

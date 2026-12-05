@@ -57,7 +57,18 @@ function CameraRig({ controls }) {
 }
 
 function SceneContents() {
-  const { photos, lightColor, lightIntensity, spin, status, modelUrl, wheel, openPhoto } = useGarage();
+  const {
+    photos,
+    lightColor,
+    lightIntensity,
+    spin,
+    status,
+    modelUrl,
+    parts,
+    equippedParts,
+    setMountCapabilities,
+    openPhoto,
+  } = useGarage();
   const controls = useRef(null);
 
   return (
@@ -78,7 +89,12 @@ function SceneContents() {
       </Suspense>
 
       <Turntable spin={spin} scanning={status !== "ready"}>
-        <Vehicle modelUrl={modelUrl} wheel={wheel} />
+        <Vehicle
+          modelUrl={modelUrl}
+          parts={parts}
+          equippedParts={equippedParts}
+          onMountCapabilities={setMountCapabilities}
+        />
       </Turntable>
 
       <OrbitControls

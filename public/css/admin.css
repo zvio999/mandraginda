@@ -59,7 +59,50 @@ textarea { min-height: 120px; }
 .status { font-weight: 600; }
 .status.pending_3d { color: #8a5a12; }
 .status.ready { color: #24510f; }
+.tuning-parts-panel { margin-bottom: 20px; }
+.tuning-parts-panel h1, .tuning-parts-panel p { margin-top: 0; }
+.part-upload-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+  padding: 14px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.part-upload-form .wide { grid-column: 1 / -1; }
+.part-admin-list { display: grid; gap: 10px; }
+.part-admin-card {
+  display: grid;
+  grid-template-columns: 90px minmax(180px, 1fr) minmax(340px, auto) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.part-admin-preview {
+  display: grid;
+  width: 90px;
+  height: 70px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--navy);
+  color: white;
+  font-weight: 700;
+}
+.part-admin-preview img { width: 100%; height: 100%; object-fit: cover; }
+.part-admin-info h2, .part-admin-info p { margin: 0 0 4px; }
+.part-align-form { display: flex; align-items: end; gap: 8px; }
+.part-align-form label { width: 105px; margin: 0; }
+.part-align-form .btn { white-space: nowrap; }
 @media (max-width: 800px) {
   .shell { grid-template-columns: 1fr; }
-  .cards, .grid, .filters { grid-template-columns: 1fr; }
+  .cards, .grid, .filters, .part-upload-form { grid-template-columns: 1fr; }
+  .part-upload-form .wide { grid-column: auto; }
+  .part-admin-card { grid-template-columns: 1fr; }
+  .part-align-form { align-items: stretch; flex-direction: column; }
+  .part-align-form label { width: 100%; }
 }

@@ -51,7 +51,8 @@ function fromPayload(payload) {
     },
     status: car.model_status === "ready" && car.model_url ? "ready" : "processing",
     modelUrl: car.model_url || null,
-    wheel: (payload.parts && payload.parts.wheels) || "stock",
+    parts: payload.parts || [],
+    equippedParts: Object.assign({ wheel: null, roof: null, bumper: null }, payload.equipped_parts || {}),
   };
 }
 
@@ -66,7 +67,9 @@ export function GarageProvider({ boot, children }) {
   const [specs, setSpecsState] = useState({ model: "", year: "", tires: "", engine: "", mods: "" });
   const [status, setStatus] = useState("processing");
   const [modelUrl, setModelUrl] = useState(null);
-  const [wheel, setWheelState] = useState("stock");
+  const [parts, setParts] = useState([]);
+  const [equippedParts, setEquippedParts] = useState({ wheel: null, roof: null, bumper: null });
+  const [mountCapabilities, setMountCapabilities] = useState(null);
   const [camera, setCamera] = useState(null);
   const [spin, setSpin] = useState(true);
   const [lightColor, setLightColor] = useState("#ec6c1b");
@@ -81,7 +84,8 @@ export function GarageProvider({ boot, children }) {
     setSpecsState(next.specs);
     setStatus(next.status);
     setModelUrl(next.modelUrl);
-    setWheelState(next.wheel);
+    setParts(next.parts);
+    setEquippedParts(next.equippedParts);
   }, []);
 
   useEffect(() => {
@@ -149,13 +153,20 @@ export function GarageProvider({ boot, children }) {
     }));
   }, [carId, run]);
 
-  const setWheel = useCallback((partKey) => {
-    return run(() => send("/api/garage/cars/" + carId + "/parts", {
+  const equipPart = useCallback((category, partId) => {
+    const previous = equippedParts;
+    const optimistic = Object.assign({}, previous, { [category]: partId || null });
+    setEquippedParts(optimistic);
+    setError("");
+    return send("/api/garage/equip", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slot: "wheels", part_key: partKey || "stock" }),
-    }));
-  }, [carId, run]);
+      body: JSON.stringify({ car_id: carId, category, part_id: partId || null }),
+    }).then(apply).catch((err) => {
+      setEquippedParts(previous);
+      setError(errorText(err));
+    });
+  }, [carId, equippedParts, apply]);
 
   const requestCamera = useCallback((preset) => {
     setCamera({ preset, nonce: Date.now() });
@@ -180,8 +191,11 @@ export function GarageProvider({ boot, children }) {
     setLightColor,
     lightIntensity,
     setLightIntensity,
-    wheel,
-    setWheel,
+    parts,
+    equippedParts,
+    equipPart,
+    mountCapabilities,
+    setMountCapabilities,
     lightbox,
     openPhoto: setLightbox,
     closePhoto: () => setLightbox(null),
@@ -189,7 +203,8 @@ export function GarageProvider({ boot, children }) {
     error,
   }), [
     photos, addPhotos, removePhoto, toggleWall, cycleAngle, specs, setSpecs, status, modelUrl,
-    camera, requestCamera, spin, lightColor, lightIntensity, wheel, setWheel, lightbox, boot.member, error,
+    camera, requestCamera, spin, lightColor, lightIntensity, parts, equippedParts, equipPart,
+    mountCapabilities, lightbox, boot.member, error,
   ]);
 
   return <GarageContext.Provider value={value}>{children}</GarageContext.Provider>;

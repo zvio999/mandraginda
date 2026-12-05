@@ -1,6 +1,7 @@
 import { Center, Html, RoundedBox, useGLTF } from "@react-three/drei";
-import { Component, Suspense, useLayoutEffect, useMemo } from "react";
-import { Box3, Vector3 } from "three";
+import { useFrame } from "@react-three/fiber";
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Box3, Matrix4, MathUtils, Quaternion, Vector3 } from "three";
 
 const BODY = "#46505b";
 const TRIM = "#0f1114";
@@ -57,68 +58,128 @@ export function Wheel({ position, mirrored, style }) {
   );
 }
 
-function anchorsFor(object) {
-  const mounts = [];
-  const wheels = [];
-  object.traverse((obj) => {
-    if (/^Mount_(FL|FR|RL|RR)$/.test(obj.name)) mounts.push(obj);
-    else if (/^Wheel_(FL|FR|RL|RR)$/i.test(obj.name)) wheels.push(obj);
+const MOUNT_NAMES = ["Mount_FL", "Mount_FR", "Mount_RL", "Mount_RR", "Mount_Roof", "Mount_Bumper"];
+
+function findMounts(object) {
+  const found = {};
+  object.updateMatrixWorld(true);
+  const inverseRoot = new Matrix4().copy(object.matrixWorld).invert();
+  MOUNT_NAMES.forEach((name) => {
+    const node = object.getObjectByName(name);
+    if (!node) return;
+    node.updateMatrixWorld(true);
+    const relative = new Matrix4().multiplyMatrices(inverseRoot, node.matrixWorld);
+    const position = new Vector3();
+    const quaternion = new Quaternion();
+    const scale = new Vector3();
+    relative.decompose(position, quaternion, scale);
+    found[name] = { name, position, quaternion };
   });
-  const nodes = mounts.length ? mounts : wheels;
-  object.updateWorldMatrix(true, true);
-  if (nodes.length) {
-    return nodes.map((node) => {
-      const point = new Vector3();
-      node.getWorldPosition(point);
-      object.worldToLocal(point);
-      return { key: node.name, position: [point.x, point.y, point.z], mirrored: point.x < 0 };
-    });
-  }
-  const box = new Box3().setFromObject(object);
-  const size = box.getSize(new Vector3());
-  const center = box.getCenter(new Vector3());
-  if (!isFinite(size.x) || size.x < 0.01) return [];
-  const y = box.min.y + Math.min(size.y * 0.22, size.y * 0.35);
-  const x = size.x * 0.38;
-  const z = size.z * 0.32;
-  return [
-    { key: "fl", position: [center.x + x, y, center.z + z], mirrored: false },
-    { key: "fr", position: [center.x - x, y, center.z + z], mirrored: true },
-    { key: "rl", position: [center.x + x, y, center.z - z], mirrored: false },
-    { key: "rr", position: [center.x - x, y, center.z - z], mirrored: true },
-  ];
+  return found;
 }
 
-export function PartAttachmentSystem({ object, style, wheelScale }) {
-  const active = style === "w1" || style === "w2" || style === "beadlock" || style === "steel";
-  const anchors = useMemo(() => (object && active ? anchorsFor(object) : []), [object, active]);
+function MountedPart({ part, mount, flip }) {
+  const { scene } = useGLTF(part.glb_url, DRACO);
+  const clone = useMemo(() => scene.clone(true), [scene]);
+  const animated = useRef(null);
+  const targetScale = Number(part.scale) || 1;
+  const offsetY = Number(part.offset_y) || 0;
 
   useLayoutEffect(() => {
-    if (!object) return undefined;
+    clone.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+  }, [clone]);
+
+  useFrame((_, dt) => {
+    if (!animated.current) return;
+    const next = MathUtils.damp(animated.current.scale.x, targetScale, 7, dt);
+    animated.current.scale.setScalar(next);
+  });
+
+  return (
+    <group position={mount.position} quaternion={mount.quaternion}>
+      <group position={[0, offsetY, 0]} rotation={[0, flip ? Math.PI : 0, 0]}>
+        <group ref={animated} scale={0.001}>
+          <primitive object={clone} dispose={null} />
+        </group>
+      </group>
+    </group>
+  );
+}
+
+class PartBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidUpdate(prev) {
+    if (prev.resetKey !== this.props.resetKey && this.state.failed) this.setState({ failed: false });
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+export function PartAttachmentSystem({ object, parts, equippedParts, onMountCapabilities }) {
+  const mounts = useMemo(() => findMounts(object), [object]);
+  const byId = useMemo(() => {
+    const result = {};
+    (parts || []).forEach((part) => { result[Number(part.id)] = part; });
+    return result;
+  }, [parts]);
+  const wheel = byId[Number(equippedParts && equippedParts.wheel)];
+  const roof = byId[Number(equippedParts && equippedParts.roof)];
+  const bumper = byId[Number(equippedParts && equippedParts.bumper)];
+  const capabilities = useMemo(() => ({
+    wheel: !!(mounts.Mount_FL && mounts.Mount_FR && mounts.Mount_RL && mounts.Mount_RR),
+    roof: !!mounts.Mount_Roof,
+    bumper: !!mounts.Mount_Bumper,
+  }), [mounts]);
+
+  useEffect(() => {
+    if (onMountCapabilities) onMountCapabilities(capabilities);
+  }, [capabilities, onMountCapabilities]);
+
+  useLayoutEffect(() => {
     const hidden = [];
-    if (active) {
-      object.traverse((obj) => {
-        if (obj.isMesh && /^Wheel_/i.test(obj.name)) {
-          obj.visible = false;
-          hidden.push(obj);
+    if (wheel && capabilities.wheel) {
+      ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"].forEach((name) => {
+        const node = object.getObjectByName(name);
+        if (node) {
+          node.visible = false;
+          hidden.push(node);
         }
       });
     }
-    return () => {
-      hidden.forEach((obj) => {
-        obj.visible = true;
-      });
-    };
-  }, [object, active]);
+    return () => hidden.forEach((obj) => { obj.visible = true; });
+  }, [object, wheel, capabilities]);
 
-  if (!active) return null;
   return (
     <group>
-      {anchors.map((anchor) => (
-        <group key={anchor.key} position={anchor.position} scale={wheelScale}>
-          <Wheel position={[0, 0, 0]} mirrored={anchor.mirrored} style={style} />
-        </group>
-      ))}
+      {wheel && capabilities.wheel ? ["FL", "FR", "RL", "RR"].map((corner) => (
+        <PartBoundary key={"wheel-" + corner + "-" + wheel.id} resetKey={String(wheel.id)}>
+          <Suspense fallback={null}>
+            <MountedPart part={wheel} mount={mounts["Mount_" + corner]} flip={corner === "FR" || corner === "RR"} />
+          </Suspense>
+        </PartBoundary>
+      )) : null}
+      {roof && capabilities.roof ? (
+        <PartBoundary resetKey={String(roof.id)}>
+          <Suspense fallback={null}><MountedPart part={roof} mount={mounts.Mount_Roof} /></Suspense>
+        </PartBoundary>
+      ) : null}
+      {bumper && capabilities.bumper ? (
+        <PartBoundary resetKey={String(bumper.id)}>
+          <Suspense fallback={null}><MountedPart part={bumper} mount={mounts.Mount_Bumper} /></Suspense>
+        </PartBoundary>
+      ) : null}
     </group>
   );
 }
@@ -273,7 +334,7 @@ export function ProceduralRig({ style }) {
   );
 }
 
-function PublishedModel({ url, style }) {
+function PublishedModel({ url, parts, equippedParts, onMountCapabilities }) {
   const { scene } = useGLTF(url, DRACO);
   const clone = useMemo(() => scene.clone(true), [scene]);
   const fitted = useMemo(() => {
@@ -294,8 +355,13 @@ function PublishedModel({ url, style }) {
   return (
     <Center top>
       <group scale={fitted.scale}>
-        <primitive object={clone} />
-        <PartAttachmentSystem object={clone} style={style} wheelScale={1 / fitted.scale} />
+        <primitive object={clone} dispose={null} />
+        <PartAttachmentSystem
+          object={clone}
+          parts={parts}
+          equippedParts={equippedParts}
+          onMountCapabilities={onMountCapabilities}
+        />
       </group>
     </Center>
   );
@@ -320,12 +386,20 @@ class ModelBoundary extends Component {
   }
 }
 
-export function Vehicle({ modelUrl, wheel }) {
-  if (!modelUrl) return <ProceduralRig style={wheel} />;
+export function Vehicle({ modelUrl, parts, equippedParts, onMountCapabilities }) {
+  useEffect(() => {
+    if (!modelUrl && onMountCapabilities) onMountCapabilities(null);
+  }, [modelUrl, onMountCapabilities]);
+  if (!modelUrl) return <ProceduralRig />;
   return (
-    <ModelBoundary fallback={<ProceduralRig style={wheel} />} resetKey={modelUrl}>
-      <Suspense fallback={<ProceduralRig style={wheel} />}>
-        <PublishedModel url={modelUrl} style={wheel} />
+    <ModelBoundary fallback={<ProceduralRig />} resetKey={modelUrl}>
+      <Suspense fallback={<ProceduralRig />}>
+        <PublishedModel
+          url={modelUrl}
+          parts={parts}
+          equippedParts={equippedParts}
+          onMountCapabilities={onMountCapabilities}
+        />
       </Suspense>
     </ModelBoundary>
   );
